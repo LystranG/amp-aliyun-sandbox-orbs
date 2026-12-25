@@ -9,6 +9,9 @@
 ```text
 .
 ├── dispatch.mjs           # Amp Orb Provider 调度入口脚本
+├── Dockerfile             # 基于上游 amp-orb:latest 预装常用 CLI 的自定义镜像
+├── .dockerignore          # 隔离本地文件（尤其是 *.env）避免进入构建上下文
+├── .github/workflows/     # 每周定时重建并推送至 GHCR 的 GitHub Actions
 ├── package.json           # Node.js 依赖定义（e2b）
 ├── package-lock.json      # 依赖锁文件
 ├── example.common.env     # 公共配置模板（复制为 common.env 使用）
@@ -134,6 +137,20 @@ source ./personal.env
 set +a
 amp orb provider /opt/orbs/dispatch.mjs
 ```
+
+## 自定义沙箱镜像（GHCR + 每周自动更新）
+
+仓库内置 [`Dockerfile`](./Dockerfile) 与 [`.github/workflows/build-image.yml`](./.github/workflows/build-image.yml)，基于上游 `us-central1-docker.pkg.dev/amp-prod-0/amp-orb/amp-orb:latest` 构建并推送至：
+
+```text
+ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest
+```
+
+- **触发时机**：每周一 UTC 03:00（北京时间 11:00）定时无缓存重建、手动 `workflow_dispatch`，以及 `main` 分支修改 `Dockerfile` 或 workflow 时自动构建。
+- **增量预装（未重复安装上游已有工具）**：
+  - 上游镜像已内置：`amp`、`git`、`git-lfs`、`gh`、`glab`、`curl`、`wget`、`jq`、`rg`、`fzf`、`uv`、`python3`、`node`、`npm`、`pnpm`、`yarn`、`bun`、`tmux`、`vim`、`make`、`gcc`/`g++`、`unzip`、`lsof`、`dig`、`nix`。
+  - 本镜像新增预装：`just`、`shellcheck`、`fd`（`fd-find`）、`bat`、`tree`、`sqlite3`、`delta`（`git-delta`）、`pre-commit`、`yq`（v4）、`hadolint`、`hurl`、`ast-grep`、`rsync`、`zip`、`htop`、`less`、`ping`、`nc`，并预创建 `user:user` 属主的 `/home/user/workspace`。
+- **阿里云模板接入**：首次推送后确认 GitHub Packages 中该镜像可见性为 **Public**，然后在阿里云 Agent Sandbox 模板编辑页将「镜像地址」替换为 `ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest` 即可。
 
 ## 安全注意事项
 

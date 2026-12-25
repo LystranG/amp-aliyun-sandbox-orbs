@@ -1,0 +1,2 @@
+# Dockerfile uses no COPY/ADD; block all host files (especially *.env) from build context
+*
