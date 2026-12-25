@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Real environment files (contain API keys, tokens, and cloud resource IDs)
+*.env
+.env
+.env.*
+!.env.example
+!example.*.env
+
+# Logs & runtime noise
+*.log
+npm-debug.log*
+.npm
+.DS_Store
