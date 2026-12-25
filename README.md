@@ -2,6 +2,8 @@
 
 用于 [Amp](https://ampcode.com) Orb Provider 调度阿里云 Agent Sandbox（基于 E2B 兼容协议与 `e2b` SDK）的 `dispatch.mjs` 调度脚本。
 
+采用 **`pause` 即 `kill` + AgenticFS 持久化工作区** 的低成本架构：沙箱空闲或超时后立即销毁以消除多实例深休眠快照费用，代码与工作区文件通过 AgenticFS 挂载到 `/home/user/workspace` 实现跨实例持久化。
+
 ## 目录结构
 
 ```text
@@ -29,14 +31,17 @@
 
 脚本执行逻辑：
 
-1. 根据 metadata `{ orbId: ORB_ID }` 查询处于 `running` 或 `paused` 状态的已有沙箱。
+1. 根据 metadata `{ orbId: ORB_ID }` 查询处于 `running` 或 `paused` 状态的已有沙箱（兼容存量已暂停实例）。
 2. **`spawn`**：
    - 若沙箱已存在，则通过 `Sandbox.connect` 恢复连接（续期 1 小时）；
-   - 若不存在，则基于 `E2B_TEMPLATE` 创建新沙箱，超时时间为 1 小时且超时策略为 `onTimeout: 'pause'`；
-   - 若设置了 `AGENTICFS_AP_ADDR`，会自动挂载以 `orb-<ORB_ID>` 隔离的 AgenticFS 子目录，并附带 VPC、安全组、交换机和 RAM Role 元数据；
+   - 若不存在，则基于 `E2B_TEMPLATE` 创建新沙箱，超时时间为 1 小时且超时策略为 `onTimeout: 'kill'`；
+   - 若设置了 `AGENTICFS_AP_ADDR`，会自动将按 `orb-<ORB_ID>` 隔离的 AgenticFS 子目录挂载到 `/home/user/workspace`（可通过 `AGENTICFS_MOUNT_DIR` 覆盖），并附带 VPC、安全组、交换机和 RAM Role 元数据；
    - 在沙箱内以 `user` 身份后台执行 `amp orb bootstrap` 并断开前景等待。
-3. **`pause`**：暂停匹配到的沙箱。
-4. **`delete`**：销毁匹配到的沙箱。
+3. **`pause` / `delete`**：直接调用 `Sandbox.kill` 销毁对应沙箱，避免多实例场景下深休眠快照持续计费；工作区文件保留在 AgenticFS 中供下次 `spawn` 复用。
+
+> **注意**：
+> - `/home/user/workspace` 之外的系统目录（如 `/usr/local`、`~/.cache`）会在沙箱销毁后重置，建议将常用工具链预烘焙进 `E2B_TEMPLATE`。
+> - 当前 `delete` 仅销毁沙箱实例，不会自动删除 AgenticFS 上的 `orb-<ORB_ID>` 目录，如需回收空间可定期清理或后续接入 NAS 清理逻辑。
 
 ## 安装与配置
 
@@ -72,7 +77,7 @@ chmod 600 common.env personal.env workspace.env
 | `E2B_DOMAIN` | 是 | — | Agent Sandbox 域名 |
 | `E2B_TEMPLATE` | 是 | — | 创建沙箱所使用的模板 ID |
 | `AGENTICFS_AP_ADDR` | 否 | — | AgenticFS 挂载点地址；留空则不挂载 AgenticFS 及 VPC/RAM 配置 |
-| `AGENTICFS_MOUNT_DIR` | 否 | `/mnt/agenticfs` | 沙箱内 AgenticFS 挂载目录 |
+| `AGENTICFS_MOUNT_DIR` | 否 | `/home/user/workspace` | 沙箱内 AgenticFS 挂载目录（建议保持为 Amp 默认工作区路径） |
 | `AGENTICFS_USER_ID` | 否 | `1000` | AgenticFS 挂载 UID |
 | `AGENTICFS_GROUP_ID` | 否 | `1000` | AgenticFS 挂载 GID |
 | `SANDBOX_VPC_ID` | 条件必填 | — | 启用 AgenticFS 时的阿里云 VPC ID |

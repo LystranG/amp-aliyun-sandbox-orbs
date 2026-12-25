@@ -9,7 +9,7 @@ const {
         AMP_URL,
         E2B_TEMPLATE,
         AGENTICFS_AP_ADDR,
-        AGENTICFS_MOUNT_DIR = '/mnt/agenticfs',
+        AGENTICFS_MOUNT_DIR = '/home/user/workspace',
         AGENTICFS_USER_ID = '1000',
         AGENTICFS_GROUP_ID = '1000',
         SANDBOX_VPC_ID,
@@ -56,7 +56,7 @@ if (ORB_OPERATION === 'spawn') {
                 : await Sandbox.create(E2B_TEMPLATE, {
                         metadata: createMetadata,
                         timeoutMs,
-                        lifecycle: { onTimeout: 'pause' },
+                        lifecycle: { onTimeout: 'kill' },
                 })
         const envs = { ORB_TOKEN }
         if (AMP_URL) envs.AMP_URL = AMP_URL
@@ -64,8 +64,7 @@ if (ORB_OPERATION === 'spawn') {
                 user: 'user', envs, background: true, timeoutMs: 0,
         })
         await bootstrap.disconnect()
-} else if (ORB_OPERATION === 'pause' && existing) {
-        await Sandbox.pause(existing.sandboxId)
-} else if (ORB_OPERATION === 'delete' && existing) {
+} else if ((ORB_OPERATION === 'pause' || ORB_OPERATION === 'delete') && existing) {
+        // shortcut: delete does not remove orb-<id> subdir on AgenticFS; add cleanup when NAS is mounted on host or via NAS API
         await Sandbox.kill(existing.sandboxId)
 }
