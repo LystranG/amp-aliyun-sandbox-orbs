@@ -14,22 +14,16 @@ USER root
 RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        bat \
         fd-find \
         git-delta \
-        htop \
         iputils-ping \
         just \
-        less \
-        netcat-openbsd \
         pre-commit \
-        rsync \
         shellcheck \
         sqlite3 \
         tree \
         zip \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
-    && ln -sf /usr/bin/batcat /usr/local/bin/bat \
     && rm -rf /var/lib/apt/lists/*
 
 # Install mikefarah/yq (v4), hadolint, and hurl (official multi-arch releases)
@@ -67,7 +61,6 @@ RUN mkdir -p /home/user/workspace \
     && just --version \
     && shellcheck --version \
     && fd --version \
-    && bat --version \
     && yq --version \
     && hadolint --version \
     && hurl --version \
