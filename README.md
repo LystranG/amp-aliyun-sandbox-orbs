@@ -60,7 +60,7 @@ ghcr.io/lystrang/amp-aliyun-sandbox-orbs:sha-<commit>
   - 本镜像新增预装：`docker-compose-plugin`、`docker-buildx-plugin`、`just`、`shellcheck`、`fd`（`fd-find`）、`tree`、`sqlite3`、`delta`（`git-delta`）、`pre-commit`、`yq`（v4）、`hadolint`、`hurl`、`ast-grep`、`zip`、`ping`，并预创建 `user:user` 属主的 `/home/user/workspace`。
 - **各平台接入**：
   - **阿里云 Agent Sandbox**：确认 GitHub Packages 镜像可见性为 Public，在模板编辑页填入 `ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest`。
-  - **Fly.io Sprites 2.0**：Sprites 2 禁止使用 `:latest` 标签，请在 `SPRITES_IMAGE` 中填写明确日期标签（如 `:20261226`）或 `:sha-<commit>` / `@sha256:` 摘要。
+  - **Fly.io Sprites 2.0**：设置 `SPRITES_IMAGE=ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest`。每次从镜像新建 Sprite 时，调度脚本会查询当前摘要并把 `@sha256:…` 地址交给 Sprites。唤醒和从快照恢复时沿用原有系统盘。
 
 ## 安全注意事项
 

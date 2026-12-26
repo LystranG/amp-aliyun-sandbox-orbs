@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import test from 'node:test'
-import { buildSpriteName, dispatch, SpritesApiError } from './dispatch.mjs'
+import { buildSpriteName, dispatch, resolveImageUrl, SpritesApiError } from './dispatch.mjs'
 
 const BASE_ENV = {
 	ORB_ID: 'amp-01a2ae39-7b34-77aa-b43b-0d36c052b869',
@@ -110,26 +110,56 @@ test('spawn creates a new Sprite with custom image, auto_idle=false, and starts 
 	execFileSync('/bin/sh', ['-n', '-c', putServiceReq.body.process.shell])
 })
 
-test('spawn rejects :latest image tag before calling Sprites API', async () => {
-	const name = 'personal-amp-01a2ae39-7b34-77aa-b43b-0d36c052b869'
+test('fresh spawn resolves :latest through GHCR and sends only the pinned image to Sprites', async () => {
+	const digest = `sha256:${'ab'.repeat(32)}`
 	const { fetchImpl, requests } = createFakeFetch((req) => {
-		if (req.method === 'GET' && req.path === `/v1/sprites/${name}`) return jsonResponse({}, { status: 404 })
+		if (req.method === 'HEAD' && req.path === '/v2/org/orb/manifests/latest') {
+			assert.match(req.headers.Accept, /application\/vnd.oci.image.index/)
+			if (!req.headers.Authorization) {
+				return new Response(null, { status: 401, headers: {
+					'www-authenticate': 'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:org/orb:pull"',
+				} })
+			}
+			assert.equal(req.headers.Authorization, 'Bearer registry-token')
+			return new Response(null, { headers: { 'docker-content-digest': digest } })
+		}
+		if (req.path === '/token?service=ghcr.io&scope=repository%3Aorg%2Forb%3Apull') {
+			assert.equal(req.headers.Authorization, undefined)
+			return jsonResponse({ token: 'registry-token' })
+		}
+		if (req.method === 'GET' && req.path.startsWith('/v1/sprites/')) return jsonResponse({}, { status: 404 })
+		if (req.method === 'POST' && req.path === '/v1/sprites') return jsonResponse({ status: 'running' })
+		if (req.method === 'PUT') return jsonResponse({})
 		throw new Error(`Unexpected request: ${req.method} ${req.path}`)
 	})
 
+	await dispatch({ ...BASE_ENV, ORB_OPERATION: 'spawn', SPRITES_IMAGE: 'ghcr.io/org/orb:latest' }, { fetchImpl })
+	const create = requests.find((req) => req.path === '/v1/sprites')
+	assert.equal(create.body.config.image_url, `ghcr.io/org/orb@${digest}`)
+})
+
+test('latest requires a valid manifest digest', async () => {
 	await assert.rejects(
-		() =>
-			dispatch(
-				{
-					...BASE_ENV,
-					ORB_OPERATION: 'spawn',
-					SPRITES_IMAGE: 'ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest',
-				},
-				{ fetchImpl },
-			),
-		/does not allow the :latest image tag/,
+		resolveImageUrl({ ORB_IMAGE: 'docker.io/alpine:latest' }, {
+			fetchImpl: async (url) => {
+				assert.equal(url, 'https://registry-1.docker.io/v2/library/alpine/manifests/latest')
+				return new Response(null, { headers: { 'docker-content-digest': 'sha256:abc' } })
+			},
+		}),
+		/valid sha256 digest/,
+	)
+})
+
+test('private registry credentials never follow a challenge to an unrelated host', async () => {
+	const { fetchImpl, requests } = createFakeFetch(() => new Response(null, {
+		status: 401, headers: { 'www-authenticate': 'Bearer realm="https://other.example/token"' },
+	}))
+	await assert.rejects(
+		resolveImageUrl({ SPRITES_IMAGE: 'ghcr.io/org/orb:latest', SPRITES_IMAGE_AUTH: 'private' }, { fetchImpl }),
+		/untrusted registry auth realm/,
 	)
 	assert.equal(requests.length, 1)
+	assert.equal(requests[0].headers.Authorization, undefined)
 })
 
 test('spawn wakes an existing stopped Sprite and replaces running bootstrap token', async () => {
@@ -158,7 +188,7 @@ test('spawn wakes an existing stopped Sprite and replaces running bootstrap toke
 		throw new Error(`Unexpected request: ${req.method} ${req.path}`)
 	})
 
-	await dispatch({ ...BASE_ENV, ORB_OPERATION: 'spawn' }, { fetchImpl })
+	await dispatch({ ...BASE_ENV, ORB_OPERATION: 'spawn', SPRITES_IMAGE: 'ghcr.io/org/orb:latest' }, { fetchImpl })
 
 	assert.deepEqual(
 		requests.map((r) => `${r.method} ${r.path}`),
@@ -202,7 +232,10 @@ test('spawn forks from snapshot Sprite when ORB_SNAPSHOT_ID exists, and falls ba
 		throw new Error(`Unexpected request: ${req.method} ${req.path}`)
 	})
 
-	await dispatch({ ...BASE_ENV, ORB_OPERATION: 'spawn', ORB_SNAPSHOT_ID: 'proj-v1' }, { fetchImpl: hit.fetchImpl })
+	await dispatch(
+		{ ...BASE_ENV, ORB_OPERATION: 'spawn', ORB_SNAPSHOT_ID: 'proj-v1', SPRITES_IMAGE: 'ghcr.io/org/orb:latest' },
+		{ fetchImpl: hit.fetchImpl },
+	)
 	assert.equal(
 		hit.requests.some((r) => r.method === 'POST' && r.path === '/v1/sprites'),
 		false,

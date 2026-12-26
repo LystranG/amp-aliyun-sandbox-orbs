@@ -12,6 +12,12 @@ const DISPATCH_DEADLINE_MS = 270_000
 const SHORT_TIMEOUT_MS = 45_000
 const LONG_TIMEOUT_MS = 240_000
 const DEFAULT_SNAPSHOT_TTL_HOURS = 96
+const OCI_MANIFEST_ACCEPT = [
+	'application/vnd.oci.image.index.v1+json',
+	'application/vnd.docker.distribution.manifest.list.v2+json',
+	'application/vnd.oci.image.manifest.v1+json',
+	'application/vnd.docker.distribution.manifest.v2+json',
+].join(', ')
 
 // Prefer Amp's self-updated binary under ~/.amp/bin/amp once present so Amp's
 // updater does not loop re-executing an older /usr/local/bin/amp.
@@ -81,15 +87,91 @@ function buildSnapshotCheckpointId(snapshotId) {
 	return `amp-${sha256(snapshotId).slice(0, 24)}`
 }
 
-function resolveImageUrl(env) {
+function parseWwwAuthenticateParams(header) {
+	const params = {}
+	for (const match of header.matchAll(/(\w+)="([^"]*)"/g)) {
+		params[match[1].toLowerCase()] = match[2]
+	}
+	return params
+}
+
+export async function resolveImageUrl(env, { fetchImpl = fetch, signal } = {}) {
 	const imageUrl = env.SPRITES_IMAGE?.trim() || env.ORB_IMAGE?.trim() || ''
 	if (!imageUrl) return undefined
-	if (!imageUrl.includes('@') && /:latest$/i.test(imageUrl)) {
-		throw new Error(
-			'Sprites 2 does not allow the :latest image tag; use an explicit tag (e.g. :YYYYMMDD or :sha-...) or @sha256: digest',
-		)
+	if (imageUrl.includes('@') || !imageUrl.endsWith(':latest')) return imageUrl
+
+	const nameWithoutTag = imageUrl.slice(0, -':latest'.length)
+	const slashIndex = nameWithoutTag.indexOf('/')
+	const firstSegment = slashIndex === -1 ? '' : nameWithoutTag.slice(0, slashIndex)
+	const hasRegistry =
+		firstSegment.includes('.') || firstSegment.includes(':') || firstSegment === 'localhost'
+	const registry = !hasRegistry || firstSegment === 'docker.io' ? 'registry-1.docker.io' : firstSegment
+	let repository = hasRegistry ? nameWithoutTag.slice(slashIndex + 1) : nameWithoutTag
+	const validPath = repository.split('/').every((part) => /^[a-z0-9]+(?:[._-]+[a-z0-9]+)*$/.test(part))
+	if (!/^[\w.-]+(:\d+)?$/.test(registry) || !validPath) {
+		throw new Error('Invalid OCI image reference')
 	}
-	return imageUrl
+	if (registry === 'registry-1.docker.io' && !repository.includes('/')) {
+		repository = `library/${repository}`
+	}
+
+	const manifestUrl = new URL(`https://${registry}/v2/${repository}/manifests/latest`)
+	const imageAuth = env.SPRITES_IMAGE?.trim() && env.SPRITES_IMAGE_AUTH?.trim()
+	const timeout = AbortSignal.timeout(SHORT_TIMEOUT_MS)
+	const options = { redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
+	const headManifest = (authHeader) =>
+		fetchImpl(manifestUrl.href, {
+			...options,
+			method: 'HEAD',
+			headers: {
+				Accept: OCI_MANIFEST_ACCEPT,
+				...(authHeader ? { Authorization: authHeader } : {}),
+			},
+		})
+
+	let response = await headManifest()
+	if (response.status === 401) {
+		const wwwAuth = response.headers.get('www-authenticate') || ''
+		if (/^Bearer\s+/i.test(wwwAuth)) {
+			const { realm, service, scope } = parseWwwAuthenticateParams(wwwAuth)
+			if (!realm) {
+				throw new Error(`Failed to resolve ${imageUrl}: registry returned invalid Bearer challenge`)
+			}
+			const tokenUrl = new URL(realm)
+			const dockerAuth = registry === 'registry-1.docker.io' && tokenUrl.origin === 'https://auth.docker.io'
+			if (tokenUrl.origin !== manifestUrl.origin && !dockerAuth) {
+				throw new Error(`Failed to resolve ${imageUrl}: untrusted registry auth realm`)
+			}
+			if (service) tokenUrl.searchParams.set('service', service)
+			if (scope) tokenUrl.searchParams.set('scope', scope)
+
+			const tokenRes = await fetchImpl(tokenUrl.toString(), {
+				...options,
+				headers: imageAuth ? { Authorization: `Basic ${imageAuth}` } : {},
+			})
+			if (!tokenRes.ok) {
+				await tokenRes.body?.cancel?.()
+				throw new Error(`Failed to authenticate with registry for ${imageUrl} (HTTP ${tokenRes.status})`)
+			}
+			const tokenJson = await tokenRes.json()
+			const bearer = tokenJson?.token || tokenJson?.access_token
+			if (!bearer) {
+				throw new Error(`Registry token response for ${imageUrl} did not include a token`)
+			}
+			response = await headManifest(`Bearer ${bearer}`)
+		} else if (/^Basic\s+/i.test(wwwAuth) && imageAuth) {
+			response = await headManifest(`Basic ${imageAuth}`)
+		}
+	}
+
+	if (!response.ok) {
+		throw new Error(`Failed to resolve ${imageUrl} to digest (HTTP ${response.status})`)
+	}
+	const digest = response.headers.get('docker-content-digest')?.trim() || ''
+	if (!/^sha256:[a-f0-9]{64}$/i.test(digest)) {
+		throw new Error(`Registry did not return a valid sha256 digest for ${imageUrl}`)
+	}
+	return `${nameWithoutTag}@${digest}`
 }
 
 function parseOptionalNumber(raw, name, { min, max, integer = false }) {
@@ -101,9 +183,9 @@ function parseOptionalNumber(raw, name, { min, max, integer = false }) {
 	return value
 }
 
-function buildSpriteConfig(env) {
+async function buildSpriteConfig(env, { fetchImpl = fetch, signal } = {}) {
 	const config = { auto_idle: false }
-	const imageUrl = resolveImageUrl(env)
+	const imageUrl = await resolveImageUrl(env, { fetchImpl, signal })
 	if (imageUrl) config.image_url = imageUrl
 	if (env.SPRITES_IMAGE_AUTH?.trim()) config.image_auth = env.SPRITES_IMAGE_AUTH.trim()
 
@@ -380,7 +462,7 @@ export async function dispatch(
 		}
 
 		if (!sprite) {
-			const config = buildSpriteConfig(env)
+			const config = await buildSpriteConfig(env, { fetchImpl, signal })
 			const labels = ['amp-role=orb']
 			if (prefix) labels.push(`amp-prefix=${prefix.slice(0, -1)}`)
 			const created = await client.request('POST', '/sprites', {
