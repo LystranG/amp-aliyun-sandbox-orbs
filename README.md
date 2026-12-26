@@ -150,8 +150,8 @@ ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest
 
 - **触发时机**：每周一 UTC 03:00（北京时间 11:00）定时无缓存重建、手动 `workflow_dispatch`，以及 `main` 分支修改 `Dockerfile` 或 workflow 时自动构建。
 - **增量预装（未重复安装上游已有工具）**：
-  - 上游镜像已内置：`amp`、`git`、`git-lfs`、`gh`、`glab`、`curl`、`wget`、`jq`、`rg`、`fzf`、`uv`、`python3`、`node`、`npm`、`pnpm`、`yarn`、`bun`、`tmux`、`vim`、`make`、`gcc`/`g++`、`unzip`、`lsof`、`dig`、`nix`。
-  - 本镜像新增预装：`just`、`shellcheck`、`fd`（`fd-find`）、`tree`、`sqlite3`、`delta`（`git-delta`）、`pre-commit`、`yq`（v4）、`hadolint`、`hurl`、`ast-grep`、`zip`、`ping`，并预创建 `user:user` 属主的 `/home/user/workspace`。
+  - 上游镜像已内置：`amp`、`docker`（Docker Engine）、`git`、`git-lfs`、`gh`、`glab`、`curl`、`wget`、`jq`、`rg`、`fzf`、`uv`、`python3`、`node`、`npm`、`pnpm`、`yarn`、`bun`、`tmux`、`vim`、`make`、`gcc`/`g++`、`unzip`、`lsof`、`dig`、`nix`。
+  - 本镜像新增预装：`docker-compose-plugin`、`docker-buildx-plugin`、`just`、`shellcheck`、`fd`（`fd-find`）、`tree`、`sqlite3`、`delta`（`git-delta`）、`pre-commit`、`yq`（v4）、`hadolint`、`hurl`、`ast-grep`、`zip`、`ping`，并预创建 `user:user` 属主的 `/home/user/workspace`。
 - **阿里云模板接入**：首次推送后确认 GitHub Packages 中该镜像可见性为 **Public**，然后在阿里云 Agent Sandbox 模板编辑页将「镜像地址」替换为 `ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest` 即可。
 
 ## 安全注意事项

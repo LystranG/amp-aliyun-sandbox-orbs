@@ -14,6 +14,8 @@ USER root
 RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
+        docker-buildx-plugin \
+        docker-compose-plugin \
         fd-find \
         git-delta \
         iputils-ping \
@@ -58,6 +60,8 @@ RUN npm install -g @ast-grep/cli \
 # Ensure Amp default workspace mount dir exists and verify newly added CLIs
 RUN mkdir -p /home/user/workspace \
     && chown user:user /home/user/workspace \
+    && docker compose version \
+    && docker buildx version \
     && just --version \
     && shellcheck --version \
     && fd --version \
