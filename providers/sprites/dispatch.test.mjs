@@ -314,6 +314,11 @@ test('pause strips token, saves project snapshot Sprite, prunes expired snapshot
 				contentType: 'application/x-ndjson',
 			})
 		}
+		if (req.method === 'POST' && req.path === `/v1/sprites/${snapName}/stop`) {
+			return jsonResponse('{"type":"sprite_stopped","status":"cold"}\n', {
+				contentType: 'application/x-ndjson',
+			})
+		}
 		if (req.method === 'GET' && req.path === '/v1/sprites?prefix=personal-snap-&max_results=100') {
 			return jsonResponse({
 				sprites: [
@@ -354,7 +359,13 @@ test('pause strips token, saves project snapshot Sprite, prunes expired snapshot
 		['/v1/sprites/personal-snap-expired'],
 	)
 
-	// Warm stop called last
+	// Snapshot Sprite cold-stopped immediately after base checkpoint
+	const snapCkptIdx = requests.findIndex((r) => r.path === `/v1/sprites/${snapName}/checkpoint`)
+	const snapStopIdx = requests.findIndex((r) => r.path === `/v1/sprites/${snapName}/stop`)
+	assert.ok(snapCkptIdx >= 0 && snapStopIdx === snapCkptIdx + 1)
+	assert.deepEqual(requests[snapStopIdx].body, { cold: true })
+
+	// Warm stop called last on source Sprite
 	assert.equal(requests.at(-1).path, `/v1/sprites/${name}/stop`)
 	assert.deepEqual(requests.at(-1).body, {})
 })
@@ -453,4 +464,56 @@ test('bootstrap shell populates HOME, USER, LOGNAME, SHELL, and PATH when Sprite
 	} finally {
 		rmSync(tempRoot, { recursive: true, force: true })
 	}
+})
+
+test('saveProjectSnapshot cold-stops an already-running existing snapshot and stops on checkpoint error', async () => {
+	const name = 'personal-amp-01a2ae39-7b34-77aa-b43b-0d36c052b869'
+	const snapName = 'personal-snap-proj-v3'
+
+	// Case 1: existing snapshot is still running -> cold-stop it
+	const existing = createFakeFetch((req) => {
+		if (req.method === 'GET' && req.path === `/v1/sprites/${name}`) return jsonResponse({ name, status: 'running' })
+		if (req.method === 'GET' && req.path === `/v1/sprites/${name}/services/amp-orb-bootstrap`) {
+			return jsonResponse({}, { status: 404 })
+		}
+		if (req.method === 'GET' && req.path === `/v1/sprites/${snapName}`) {
+			return jsonResponse({ name: snapName, status: 'running' })
+		}
+		if (req.method === 'POST' && req.path === `/v1/sprites/${snapName}/stop`) {
+			return jsonResponse('{"type":"sprite_stopped","status":"cold"}\n', { contentType: 'application/x-ndjson' })
+		}
+		if (req.method === 'GET' && req.path.startsWith('/v1/sprites?prefix=personal-snap-')) {
+			return jsonResponse({ sprites: [], has_more: false })
+		}
+		if (req.method === 'POST' && req.path === `/v1/sprites/${name}/stop`) {
+			return jsonResponse('{"type":"sprite_stopped","status":"warm_stopped"}\n', { contentType: 'application/x-ndjson' })
+		}
+		throw new Error(`Unexpected request: ${req.method} ${req.path}`)
+	})
+
+	await dispatch({ ...BASE_ENV, ORB_OPERATION: 'pause', ORB_SNAPSHOT_ID: 'proj-v3' }, { fetchImpl: existing.fetchImpl })
+	const snapStop = existing.requests.find((r) => r.path === `/v1/sprites/${snapName}/stop`)
+	assert.deepEqual(snapStop?.body, { cold: true })
+
+	// Case 2: base checkpoint fails -> still cold-stops forked snapshot and preserves original error
+	const failed = createFakeFetch((req) => {
+		if (req.method === 'GET' && req.path === `/v1/sprites/${name}`) return jsonResponse({ name, status: 'running' })
+		if (req.method === 'GET' && req.path === `/v1/sprites/${name}/services/amp-orb-bootstrap`) {
+			return jsonResponse({}, { status: 404 })
+		}
+		if (req.method === 'GET' && req.path === `/v1/sprites/${snapName}`) return jsonResponse({}, { status: 404 })
+		if (req.method === 'POST' && req.path === `/v1/sprites/${name}/checkpoint`) return jsonResponse({})
+		if (req.method === 'POST' && req.path === `/v1/sprites/${name}/fork`) return jsonResponse({})
+		if (req.method === 'POST' && req.path === `/v1/sprites/${snapName}/checkpoint`) {
+			return jsonResponse({ code: 'ckpt_failed', message: 'disk busy' }, { status: 500 })
+		}
+		if (req.method === 'POST' && req.path === `/v1/sprites/${snapName}/stop`) return jsonResponse({})
+		throw new Error(`Unexpected request: ${req.method} ${req.path}`)
+	})
+
+	await assert.rejects(
+		() => dispatch({ ...BASE_ENV, ORB_OPERATION: 'pause', ORB_SNAPSHOT_ID: 'proj-v3' }, { fetchImpl: failed.fetchImpl }),
+		(err) => err instanceof SpritesApiError && err.code === 'ckpt_failed',
+	)
+	assert.deepEqual(failed.requests.find((r) => r.path === `/v1/sprites/${snapName}/stop`)?.body, { cold: true })
 })

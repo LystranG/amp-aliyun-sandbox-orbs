@@ -392,10 +392,32 @@ async function saveProjectSnapshot(api, sourceSpriteName, snapshotId, env, nowMs
 			body: { id: sourceCheckpointId, new_sprite_name: snapName },
 			timeoutMs: LONG_TIMEOUT_MS,
 		})
-		await api.request('POST', `/sprites/${snapName}/checkpoint`, {
-			body: { id: SNAPSHOT_BASE_CHECKPOINT, comment: `amp-snapshot:${snapshotId}` },
+		let checkpointErr
+		try {
+			await api.request('POST', `/sprites/${snapName}/checkpoint`, {
+				body: { id: SNAPSHOT_BASE_CHECKPOINT, comment: `amp-snapshot:${snapshotId}` },
+				timeoutMs: LONG_TIMEOUT_MS,
+				allowConflict: true,
+			})
+		} catch (err) {
+			checkpointErr = err
+		}
+		try {
+			// Snapshot Sprites inherit auto_idle=false from source; cold-stop immediately so they never idle-burn compute.
+			await api.request('POST', `/sprites/${snapName}/stop`, {
+				body: { cold: true },
+				timeoutMs: LONG_TIMEOUT_MS,
+				allowNotFound: Boolean(checkpointErr),
+			})
+		} catch (stopErr) {
+			if (!checkpointErr) throw stopErr
+			console.error(`Failed to cold-stop snapshot Sprite ${snapName}:`, stopErr.message)
+		}
+		if (checkpointErr) throw checkpointErr
+	} else if (existingSnap.status === 'running') {
+		await api.request('POST', `/sprites/${snapName}/stop`, {
+			body: { cold: true },
 			timeoutMs: LONG_TIMEOUT_MS,
-			allowConflict: true,
 		})
 	}
 
