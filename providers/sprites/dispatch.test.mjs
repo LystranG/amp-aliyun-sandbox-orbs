@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { buildSpriteName, dispatch, resolveImageUrl, SpritesApiError } from './dispatch.mjs'
 
@@ -385,4 +388,69 @@ test('delete is idempotent on 404 and surfaces NDJSON stream errors cleanly', as
 		() => dispatch({ ...BASE_ENV, ORB_OPERATION: 'pause' }, { fetchImpl: errStream.fetchImpl }),
 		(err) => err instanceof SpritesApiError && err.code === 'stop_failed',
 	)
+})
+
+test('bootstrap shell populates HOME, USER, LOGNAME, SHELL, and PATH when Sprites omits them', async () => {
+	const name = 'personal-amp-01a2ae39-7b34-77aa-b43b-0d36c052b869'
+	const { fetchImpl, requests } = createFakeFetch((req) => {
+		if (req.method === 'GET' && req.path === `/v1/sprites/${name}`) return jsonResponse({}, { status: 404 })
+		if (req.method === 'POST' && req.path === '/v1/sprites') return jsonResponse({ status: 'running' }, { status: 201 })
+		if (req.method === 'GET' && req.path === `/v1/sprites/${name}/services/amp-orb-bootstrap`) {
+			return jsonResponse({}, { status: 404 })
+		}
+		if (req.method === 'PUT' && req.path === `/v1/sprites/${name}/services/amp-orb-bootstrap`) {
+			return jsonResponse({})
+		}
+		throw new Error(`Unexpected request: ${req.method} ${req.path}`)
+	})
+
+	await dispatch({ ...BASE_ENV, ORB_OPERATION: 'spawn' }, { fetchImpl })
+	const shell = requests.find((r) => r.method === 'PUT').body.process.shell
+
+	const tempRoot = realpathSync(mkdtempSync(join(tmpdir(), 'sprites-bootstrap-test-')))
+	try {
+		const fakeBin = join(tempRoot, 'bin')
+		const fakeHome = join(tempRoot, 'home')
+		const ampDir = join(fakeHome, '.amp', 'bin')
+		mkdirSync(fakeBin, { recursive: true })
+		mkdirSync(ampDir, { recursive: true })
+
+		const fakeGetent = join(fakeBin, 'getent')
+		writeFileSync(fakeGetent, `#!/bin/sh\nprintf 'user:x:1000:1000::%s:/bin/bash\n' '${fakeHome}'\n`)
+		chmodSync(fakeGetent, 0o755)
+
+		const fakeAmp = join(ampDir, 'amp')
+		writeFileSync(
+			fakeAmp,
+			'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "0.0.0-test"; exit 0; fi\nprintf "HOME=%s\nPWD=%s\nUSER=%s\nLOGNAME=%s\nSHELL=%s\nPATH=%s\nORB_TOKEN=%s\nARGS=%s\n" "$HOME" "$PWD" "$USER" "$LOGNAME" "$SHELL" "$PATH" "$ORB_TOKEN" "$*"\n',
+		)
+		chmodSync(fakeAmp, 0o755)
+
+		const marker = "'\nfi\n"
+		const markerIdx = shell.indexOf(marker)
+		const inner = markerIdx >= 0 ? shell.slice(markerIdx + marker.length) : ''
+		assert.ok(inner, 'expected fallback inner bootstrap shell')
+
+		const out = execFileSync('/bin/sh', ['-c', inner], {
+			env: {
+				PATH: `${fakeBin}:/usr/bin:/bin`,
+				ORB_TOKEN: 'tok_orb_secret',
+			},
+			encoding: 'utf8',
+		})
+		const vars = Object.fromEntries(out.trim().split('\n').map((l) => {
+			const i = l.indexOf('=')
+			return [l.slice(0, i), l.slice(i + 1)]
+		}))
+		assert.equal(vars.HOME, fakeHome)
+		assert.equal(vars.PWD, fakeHome)
+		assert.ok(vars.USER.length > 0)
+		assert.equal(vars.LOGNAME, vars.USER)
+		assert.equal(vars.SHELL, '/bin/bash')
+		assert.ok(vars.PATH.startsWith(`${ampDir}:`), `expected ${ampDir} first in PATH, got: ${vars.PATH}`)
+		assert.equal(vars.ORB_TOKEN, 'tok_orb_secret')
+		assert.equal(vars.ARGS, 'orb bootstrap')
+	} finally {
+		rmSync(tempRoot, { recursive: true, force: true })
+	}
 })
