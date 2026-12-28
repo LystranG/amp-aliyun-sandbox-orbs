@@ -44,14 +44,18 @@ chmod 600 common.env personal.env workspace.env
 | `SPRITES_TOKEN` | 是 | — | Fly.io Sprites 2 组织 Token（`fm2_...`） |
 | `SPRITES_IMAGE` | 否 | 跟随 `ORB_IMAGE` | 调度脚本将 `:latest` 解析为 SHA-256 摘要，其他标签和摘要原样传给 Sprites |
 | `SPRITES_IMAGE_AUTH` | 否 | — | 私有镜像的 `base64(user:token)`。解析私有 `:latest` 时需显式设置 `SPRITES_IMAGE`，认证地址须与仓库同源（Docker Hub 另支持 `auth.docker.io`） |
-| `SPRITES_INIT` | 否 | `auto` | Init 模式（`auto` / `systemd` / `none`）；使用 `amp-orb` 镜像并需要 `systemctl` / Docker 时建议设为 `systemd` |
+| `SPRITES_INIT` | 否 | `auto` | 示例配置显式使用 `systemd`，由它为 Amp Desktop 挂载 `/dev/shm`。镜像未安装 systemd 时请改用 `auto` 或 `none` |
 | `SPRITES_MAX_CPUS` | 否 | `8`（平台默认） | vCPU 上限（1–16，按实际消耗计费） |
 | `SPRITES_MAX_RAM_GB` | 否 | `8`（平台默认） | 内存上限 GiB（≤16 GiB 按实际占用计费，最大 32） |
 | `SPRITES_MAX_DISK_GB` | 否 | `100`（平台默认） | 持久根盘上限 GiB（最大 1024，按实际写入块计费） |
 | `SPRITES_PAUSE_MODE` | 否 | `warm` | `pause` 停机模式：`warm`（默认，约 1 秒唤醒，随后自动转冷存储）、`cold`（立即冷停）或 `suspend`（保留内存镜像，冷存储会包含内存镜像体积） |
 | `SPRITES_SNAPSHOT_TTL_HOURS` | 否 | `96` | 自动清理早于该小时数的项目快照 Sprite（Amp 单份快照最长复用 72 小时）；设为 `0` 关闭自动清理 |
 
-要跟随本仓库发布的镜像，在 `common.env` 中设置 `SPRITES_IMAGE=ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest`。每次从镜像创建 Sprite 时，调度机都要能访问 GHCR；如果无法取得有效摘要，创建会失败。唤醒已有 Sprite 或成功从快照 Fork 时不会查询仓库，也不会升级系统盘。
+使用已有配置时，在 `common.env` 中设置 `SPRITES_INIT=systemd` 即可，无需更换镜像。需要 Docker 时，Agent 在 Sprite 内执行 `sudo systemctl start docker`，无需设置开机自启。
+
+要跟随本仓库发布的镜像，确认新地址可拉取后再设置 `SPRITES_IMAGE=ghcr.io/lystrang/amp-orbs-dispatch:latest`。未设置时仍使用 Amp 提供的 `ORB_IMAGE`。
+
+修改后重启调度机上的 Provider 服务。新配置只用于从镜像创建的 Sprite；唤醒已有实例或从旧快照 Fork 不会切换 init 或升级系统盘。每次解析 `:latest` 时，调度机都要能访问 GHCR；如果无法取得有效摘要，创建会失败。
 
 ### `<instance>.env` 变量说明
 

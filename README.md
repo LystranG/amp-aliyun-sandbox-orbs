@@ -49,9 +49,9 @@ npm test
 仓库内置 [`Dockerfile`](./Dockerfile) 与 [`.github/workflows/build-image.yml`](./.github/workflows/build-image.yml)，基于上游 `us-central1-docker.pkg.dev/amp-prod-0/amp-orb/amp-orb:latest` 构建并推送至：
 
 ```text
-ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest
-ghcr.io/lystrang/amp-aliyun-sandbox-orbs:<YYYYMMDD>
-ghcr.io/lystrang/amp-aliyun-sandbox-orbs:sha-<commit>
+ghcr.io/lystrang/amp-orbs-dispatch:latest
+ghcr.io/lystrang/amp-orbs-dispatch:<YYYYMMDD>
+ghcr.io/lystrang/amp-orbs-dispatch:sha-<commit>
 ```
 
 - **触发时机**：每周一 UTC 03:00（北京时间 11:00）定时无缓存重建、手动 `workflow_dispatch`，以及 `main` 分支修改 `Dockerfile` 或 workflow 时自动构建。
@@ -60,7 +60,7 @@ ghcr.io/lystrang/amp-aliyun-sandbox-orbs:sha-<commit>
   - 本镜像新增预装：`docker-compose-plugin`、`docker-buildx-plugin`、`just`、`shellcheck`、`fd`（`fd-find`）、`tree`、`sqlite3`、`delta`（`git-delta`）、`pre-commit`、`yq`（v4）、`hadolint`、`hurl`、`ast-grep`、`zip`、`ping`，并预创建 `user:user` 属主的 `/home/user/workspace`。
 - **各平台接入**：
   - **阿里云 Agent Sandbox**：确认 GitHub Packages 镜像可见性为 Public，在模板编辑页填入 `ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest`。
-  - **Fly.io Sprites 2.0**：设置 `SPRITES_IMAGE=ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest`。每次从镜像新建 Sprite 时，调度脚本会查询当前摘要并把 `@sha256:…` 地址交给 Sprites。唤醒和从快照恢复时沿用原有系统盘。
+  - **Fly.io Sprites 2.0**：在 [Provider 配置](./providers/sprites/README.md) 中设置 `SPRITES_INIT=systemd`，由 systemd 为 Amp Desktop 挂载 `/dev/shm`。Docker 由 Agent 按需启动。仓库改名后，请确认新镜像已发布且可拉取，再将 `SPRITES_IMAGE` 切换到 `ghcr.io/lystrang/amp-orbs-dispatch:latest`。调度脚本仅在从镜像新建 Sprite 时解析摘要，唤醒和快照恢复沿用原有系统盘。
 
 ## 安全注意事项
 
