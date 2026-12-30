@@ -10,6 +10,8 @@ on:
       - main
     paths:
       - 'Dockerfile'
+      - '.dockerignore'
+      - 'orb-install-office'
       - '.github/workflows/build-image.yml'
 
 concurrency:
@@ -58,6 +60,8 @@ jobs:
           context: .
           platforms: linux/amd64
           pull: true
+          build-args: |
+            MISE_CACHE_BUST=${{ github.run_id }}-${{ github.run_attempt }}
           no-cache: ${{ github.event_name == 'schedule' }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}

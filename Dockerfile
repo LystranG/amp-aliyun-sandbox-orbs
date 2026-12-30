@@ -70,6 +70,15 @@ RUN mkdir -p /home/user/workspace \
     && hurl --version \
     && ast-grep --version
 
+# Fetch the newest stable mise even when it was released less than a day ago.
+ARG MISE_CACHE_BUST
+RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise MISE_SELF_UPDATE_MINIMUM_RELEASE_AGE=0s sh \
+    && strip --strip-unneeded /usr/local/bin/mise
+
+COPY --chmod=0755 orb-install-office /usr/local/bin/
+
 # Keep named user so supplementary groups (sudo, docker, users) are preserved
 # hadolint ignore=DL3066
 USER user
+
+RUN mise --version && bash -n /usr/local/bin/orb-install-office

@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() { echo 'Usage: orb-install-office {docx|pdf|pptx|xlsx}'; }
+[[ $# == 1 ]] || { usage >&2; exit 2; }
+case $1 in
+    --help) usage; exit 0 ;;
+    docx)
+        packages=(libreoffice-writer-nogui pandoc poppler-utils)
+        python=(python-docx defusedxml lxml)
+        node=(docx) ;;
+    pdf)
+        packages=(poppler-utils qpdf tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim)
+        python=(pdf2image pdfplumber pypdf pypdfium2 pillow numpy reportlab pytesseract)
+        node=(pdf-lib pdfjs-dist) ;;
+    pptx)
+        packages=(libreoffice-impress-nogui poppler-utils)
+        python=(python-pptx pillow defusedxml lxml)
+        node=(pptxgenjs react react-dom react-icons sharp) ;;
+    xlsx)
+        packages=(libreoffice-calc-nogui)
+        python=(openpyxl pandas 'markitdown[xlsx]' defusedxml lxml)
+        node=() ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+export PATH=/usr/local/bin:/usr/bin:/bin
+if (( EUID != 0 )); then
+    exec sudo -nH /usr/local/bin/orb-install-office "$1"
+fi
+cd /
+exec 9>/run/orb-office.lock
+flock 9
+[[ ! -f /opt/office/.$1-ready ]] || exit 0
+
+# Keep download caches private to this run, even when installation fails.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Allow apt's unprivileged downloader to traverse the temporary directory.
+chmod 711 "$tmp"
+export DEBIAN_FRONTEND=noninteractive
+apt=(apt-get -o "Dir::State::lists=$tmp/lists" -o "Dir::Cache::archives=$tmp/archives")
+mkdir -p "$tmp"/{lists,archives}/partial
+"${apt[@]}" update --error-on=any
+"${apt[@]}" install -y --no-install-recommends fonts-crosextra-carlito fonts-liberation fonts-noto-cjk "${packages[@]}"
+
+if [[ ! -x /opt/office/bin/python ]]; then
+    uv venv --python /usr/bin/python3 /opt/office
+fi
+uv pip install --no-cache --python /opt/office/bin/python "${python[@]}"
+if ((${#node[@]})); then
+    npm install --global --prefix /opt/office --cache "$tmp/npm" --no-fund --no-audit "${node[@]}"
+    node -e 'for (const name of process.argv.slice(1)) require.resolve(name, {paths:["/opt/office/lib"]})' "${node[@]}"
+fi
+touch "/opt/office/.$1-ready"

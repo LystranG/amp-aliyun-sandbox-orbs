@@ -62,6 +62,14 @@ ghcr.io/lystrang/amp-orbs-dispatch:sha-<commit>
   - **阿里云 Agent Sandbox**：确认 GitHub Packages 镜像可见性为 Public，在模板编辑页填入 `ghcr.io/lystrang/amp-aliyun-sandbox-orbs:latest`。
   - **Fly.io Sprites 2.0**：在 [Provider 配置](./providers/sprites/README.md) 中设置 `SPRITES_INIT=systemd`，由 systemd 为 Amp Desktop 挂载 `/dev/shm`。Docker 由 Agent 按需启动。仓库改名后，请确认新镜像已发布且可拉取，再将 `SPRITES_IMAGE` 切换到 `ghcr.io/lystrang/amp-orbs-dispatch:latest`。调度脚本仅在从镜像新建 Sprite 时解析摘要，唤醒和快照恢复沿用原有系统盘。
 
+### 项目工具与文档处理
+
+CI 每次构建都从官方安装器获取最新稳定版 `mise`。本地复用 Docker 缓存时，可加 `--build-arg MISE_CACHE_BUST="$(date +%s)"` 刷新安装层。在可信项目目录运行 `mise install`，再用 `mise exec -- <命令>` 使用项目指定的版本。镜像不自动信任项目配置，也不替换上游的默认运行时。
+
+镜像只带安装脚本。Amp 个人技能仓库中的 [Anthropic 文档技能](https://github.com/anthropics/skills/tree/main/skills) 在首次处理对应格式时调用 `orb-install-office docx`、`pdf`、`pptx` 或 `xlsx`。首次安装需要联网和免密 sudo，失败后可重试。同一系统盘上已安装的格式可以离线复用。已有 Orb 和旧快照不会随镜像更新。
+
+PDF 安装 Poppler、qpdf 和中英文 OCR，不安装 LibreOffice。DOCX、PPTX、XLSX 分别安装无界面的 Writer、Impress、Calc，只有 DOCX 需要 Pandoc。各格式共享字体和 `/opt/office` 下的库。手动运行文档脚本时，在当前 shell 执行 `export PATH="/opt/office/bin:/usr/local/bin:$PATH" NODE_PATH=/opt/office/lib/node_modules`，无需修改项目依赖。
+
 ## 安全注意事项
 
 - 切勿使用 `git add -f` 将真实 `.env` 文件加入仓库。

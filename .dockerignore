@@ -1,2 +1,3 @@
-# Dockerfile uses no COPY/ADD; block all host files (especially *.env) from build context
+# Only send the installer, never local credentials or project files.
 *
+!orb-install-office
